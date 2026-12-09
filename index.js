@@ -33,11 +33,21 @@ const Mascota = mongoose.model('Mascota', new mongoose.Schema({
     dueno: String
 }, { timestamps: true }));
 
+function esEntornoLocal(req) {
+    const host = (req.hostname || '').toLowerCase();
+    return host === 'localhost' || host === '127.0.0.1';
+}
+
 // --- VISTA PRINCIPAL ---
 app.get('/', async (req, res) => {
     const mascotas = await Mascota.find();
     const idEditar = req.query.edit;
     let m = idEditar ? await Mascota.findById(idEditar) : null;
+    const mostrarExportar = esEntornoLocal(req);
+
+    const botonExportarHtml = mostrarExportar
+        ? `<a href="/exportar-excel" style="background: #1e8449; color: white; padding: 12px 16px; border-radius: 8px; text-decoration: none; font-weight: bold; white-space: nowrap;">📥 Descargar Excel (CSV)</a>`
+        : '';
 
     let html = `
     <body style="font-family: 'Segoe UI', sans-serif; background: #f0f2f5; padding: 40px;">
@@ -69,7 +79,7 @@ app.get('/', async (req, res) => {
         <div style="background: white; padding: 20px; border-radius: 10px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); margin-bottom: 20px;">
           <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center;">
             <input type="text" id="buscador" onkeyup="filtrarMascotas()" placeholder="🔍 Buscar por nombre, especie/raza o ciudad (perros y gatos)..." style="flex: 1; min-width: 240px; padding: 12px; border: 2px solid #e0e0e0; border-radius: 8px; font-size: 16px; outline: none;">
-            <a href="/exportar-excel" style="background: #1e8449; color: white; padding: 12px 16px; border-radius: 8px; text-decoration: none; font-weight: bold; white-space: nowrap;">📥 Descargar Excel (CSV)</a>
+            ${botonExportarHtml}
           </div>
           <p style="margin: 10px 0 0 5px; color: #888; font-size: 0.9em;">Registros visibles: <span id="contador">${mascotas.length}</span></p>
         </div>
@@ -154,8 +164,12 @@ app.get('/', async (req, res) => {
     res.send(html);
 });
 
-// --- EXPORTAR A EXCEL (CSV UTF-8) ---
+// --- EXPORTAR A EXCEL (CSV UTF-8) SOLO EN ENTORNO LOCAL ---
 app.get('/exportar-excel', async (req, res) => {
+    if (!esEntornoLocal(req)) {
+        return res.status(403).send('Exportación restringida al entorno local.');
+    }
+
     try {
         const mascotas = await Mascota.find().lean();
 
@@ -229,7 +243,7 @@ app.get('/mascota/:id', async (req, res) => {
                     <hr style="border:0; border-top:1px solid #eee; margin: 15px 0;">
                     <p><b>Especie / Raza:</b> ${mascota.raza} • <b>Edad:</b> ${mascota.edad} años</p>
                     <p>📍 ${mascota.barrio}, ${mascota.ciudad}</p>
-                    <a href="${linkWA}" target="_blank" style="display: block; text-align: center; background: #25D366; color: white; padding: 15px; border-radius: 10px; text-decoration: none; font-weight: bold; margin-top:20px;">💬 Contactar por adopción con ${mascota.dueno}</a>
+                    <a href="${linkWA}" target="_blank" style="display: block; text-align: center; background: #25D366; color: white; padding: 15px; border-radius: 10px; text-decoration: none; font-weight: bold; margin-top:20px;">💬 Chatear por adopción con ${mascota.dueno}</a>
                     <a href="/" style="display: block; text-align: center; margin-top: 15px; color: #666; text-decoration: none;">⬅️ Volver al listado de la fundación</a>
                 </div>
             </div>
