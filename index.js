@@ -2,26 +2,52 @@ require('dotenv').config();
 const express = require('express');
 const mongoose = require('mongoose');
 const multer = require('multer');
-const path = require('path');
+const crypto = require('crypto');
+const cloudinary = require('cloudinary').v2;
 const app = express();
 
 app.use(express.urlencoded({ extended: true }));
-app.use('/uploads', express.static('uploads'));
 
-const storage = multer.diskStorage({
-    destination: 'uploads/',
-    filename: (req, file, cb) => {
-        cb(null, Date.now() + path.extname(file.originalname));
-    }
+cloudinary.config({
+    cloud_name: process.env.CLOUDINARY_CLOUD_NAME || 'anhatnlk',
+    api_key: process.env.CLOUDINARY_API_KEY || '397762516222352',
+    api_secret: process.env.CLOUDINARY_API_SECRET || 'YfzQdzlrgftBUJux7dBdnrHuSbw'
 });
-const upload = multer({ storage: storage });
+
+const upload = multer({ storage: multer.memoryStorage() });
+
+function subirACloudinary(file) {
+    return new Promise((resolve, reject) => {
+        if (!file) return resolve(null);
+
+        const stream = cloudinary.uploader.upload_stream(
+            { folder: 'fundacion-tio-perro' },
+            (error, result) => {
+                if (error) return reject(error);
+                resolve(result.secure_url);
+            }
+        );
+
+        stream.end(file.buffer);
+    });
+}
 
 mongoose.connect(process.env.MONGO_URI)
   .then(() => console.log('✅ Conectado a MongoDB Atlas'))
   .catch(err => console.error('❌ Error:', err));
 
+function generarCodigoReferencia(fechaObj = new Date()) {
+    const f = fechaObj && !isNaN(fechaObj.getTime()) ? fechaObj : new Date();
+    const yyyy = f.getFullYear();
+    const mm = String(f.getMonth() + 1).padStart(2, '0');
+    const dd = String(f.getDate()).padStart(2, '0');
+    const sufijo = crypto.randomBytes(2).toString('hex').toUpperCase();
+    return `TP-${yyyy}${mm}${dd}-${sufijo}`;
+}
+
 // --- 1. ESQUEMA ---
 const Mascota = mongoose.model('Mascota', new mongoose.Schema({
+    codigoRef: { type: String, unique: true, sparse: true },
     nombre: String,
     raza: String,
     edad: Number,
@@ -30,12 +56,35 @@ const Mascota = mongoose.model('Mascota', new mongoose.Schema({
     ciudad: String,
     barrio: String,
     contacto: String,
-    dueno: String
+    dueno: String,
+    fechaIngreso: { type: Date, default: Date.now }
 }, { timestamps: true }));
 
 function esEntornoLocal(req) {
     const host = (req.hostname || '').toLowerCase();
     return host === 'localhost' || host === '127.0.0.1';
+}
+
+function obtenerFechaReferencia(mascota) {
+    if (mascota.fechaIngreso) return new Date(mascota.fechaIngreso);
+    if (mascota.createdAt) return new Date(mascota.createdAt);
+    return null;
+}
+
+function formatoInputFecha(fechaObj) {
+    if (!fechaObj || isNaN(fechaObj.getTime())) {
+        fechaObj = new Date();
+    }
+    const yyyy = fechaObj.getFullYear();
+    const mm = String(fechaObj.getMonth() + 1).padStart(2, '0');
+    const dd = String(fechaObj.getDate()).padStart(2, '0');
+    return `${yyyy}-${mm}-${dd}`;
+}
+
+function resolverUrlFoto(foto) {
+    if (!foto) return 'https://via.placeholder.com/300x200';
+    if (foto.startsWith('http')) return foto;
+    return `/uploads/${foto}`;
 }
 
 // --- VISTA PRINCIPAL ---
@@ -44,6 +93,7 @@ app.get('/', async (req, res) => {
     const idEditar = req.query.edit;
     let m = idEditar ? await Mascota.findById(idEditar) : null;
     const mostrarExportar = esEntornoLocal(req);
+    const fechaFormDefault = formatoInputFecha(m ? obtenerFechaReferencia(m) : new Date());
 
     const botonExportarHtml = mostrarExportar
         ? `<a href="/exportar-excel" style="background: #1e8449; color: white; padding: 12px 16px; border-radius: 8px; text-decoration: none; font-weight: bold; white-space: nowrap;">📥 Descargar Excel (CSV)</a>`
@@ -78,7 +128,7 @@ app.get('/', async (req, res) => {
         
         <div style="background: white; padding: 20px; border-radius: 10px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); margin-bottom: 20px;">
           <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center;">
-            <input type="text" id="buscador" onkeyup="filtrarMascotas()" placeholder="🔍 Buscar por nombre, especie/raza o ciudad (perros y gatos)..." style="flex: 1; min-width: 240px; padding: 12px; border: 2px solid #e0e0e0; border-radius: 8px; font-size: 16px; outline: none;">
+            <input type="text" id="buscador" onkeyup="filtrarMascotas()" placeholder="🔍 Buscar por código (TP-...), nombre, raza, ciudad o mes..." style="flex: 1; min-width: 240px; padding: 12px; border: 2px solid #e0e0e0; border-radius: 8px; font-size: 16px; outline: none;">
             ${botonExportarHtml}
           </div>
           <p style="margin: 10px 0 0 5px; color: #888; font-size: 0.9em;">Registros visibles: <span id="contador">${mascotas.length}</span></p>
@@ -97,6 +147,10 @@ app.get('/', async (req, res) => {
             <input type="text" name="barrio" placeholder="Barrio / Sector" value="${m ? m.barrio : ''}" required style="padding: 10px;">
             <input type="text" name="ciudad" placeholder="Ciudad" value="${m ? m.ciudad : ''}" required style="padding: 10px;">
             <input type="text" name="pais" placeholder="País" value="${m ? m.pais : 'Colombia'}" required style="padding: 10px;">
+            <div style="grid-column: 1 / -1; display: flex; flex-direction: column; gap: 4px;">
+              <label for="fechaIngreso" style="font-size: 0.85em; color: #555; font-weight: bold;">📅 Fecha de ingreso a la fundación:</label>
+              <input type="date" id="fechaIngreso" name="fechaIngreso" value="${fechaFormDefault}" required style="padding: 10px;">
+            </div>
           </div>
           
           <p style="margin: 15px 0 5px 0; color: #666;">Fotografía del perro o gato:</p>
@@ -114,15 +168,22 @@ app.get('/', async (req, res) => {
         <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 20px;">`;
 
     mascotas.forEach(p => {
-        const srcFoto = p.foto && p.foto.startsWith('http') ? p.foto : `/uploads/${p.foto}`;
-        const datosBusqueda = `${p.nombre || ''} ${p.raza || ''} ${p.ciudad || ''}`.toLowerCase();
+        const srcFoto = resolverUrlFoto(p.foto);
+        const fechaRef = obtenerFechaReferencia(p);
+        const fechaTexto = fechaRef ? fechaRef.toLocaleDateString('es-CO') : 'Sin fecha';
+        const mesTexto = fechaRef ? fechaRef.toLocaleDateString('es-CO', { year: 'numeric', month: 'long' }) : '';
+        const codigoMostrar = p.codigoRef || `TP-${String(p._id).slice(-6).toUpperCase()}`;
+        const datosBusqueda = `${codigoMostrar} ${p.nombre || ''} ${p.raza || ''} ${p.ciudad || ''} ${fechaTexto} ${mesTexto}`.toLowerCase();
+
         html += `
           <div class="tarjeta-mascota" data-info="${datosBusqueda}" style="background: white; border-radius: 15px; overflow: hidden; box-shadow: 0 4px 8px rgba(0,0,0,0.1);">
-            <a href="/mascota/${p._id}"><img src="${p.foto ? srcFoto : 'https://via.placeholder.com/300x200'}" style="width: 100%; height: 180px; object-fit: cover; cursor: pointer;"></a>
+            <a href="/mascota/${p._id}"><img src="${srcFoto}" style="width: 100%; height: 180px; object-fit: cover; cursor: pointer;"></a>
             <div style="padding: 15px;">
+              <span style="display: inline-block; background: #eef4fc; color: #1a73e8; font-weight: bold; font-size: 0.78em; padding: 3px 8px; border-radius: 6px; margin-bottom: 6px;">🏷️ ${codigoMostrar}</span>
               <a href="/mascota/${p._id}" style="text-decoration: none;"><h3 style="margin: 0; color: #1a73e8;">${p.nombre}</h3></a>
               <p style="color: #7f8c8d; margin: 5px 0; font-size: 0.9em;"><b>Especie / Raza:</b> ${p.raza}</p>
               <p style="color: #555; margin: 5px 0; font-size: 0.85em;">🤝 Responsable: ${p.dueno || 'Fundación Tío Perro'}</p>
+              <p style="color: #555; margin: 5px 0; font-size: 0.85em;">📅 Ingreso: ${fechaTexto}</p>
               <div style="display: flex; gap: 10px; margin-top: 10px;">
                 <a href="/?edit=${p._id}" style="background: #f1c40f; color: white; text-decoration: none; padding: 6px 12px; border-radius: 4px; font-size: 0.8em;">Editar</a>
                 <form action="/eliminar" method="POST" style="margin:0;"><input type="hidden" name="id" value="${p._id}"><button style="background: #e74c3c; color: white; border: none; padding: 6px 12px; border-radius: 4px; cursor: pointer; font-size: 0.8em;">Eliminar</button></form>
@@ -179,6 +240,7 @@ app.get('/exportar-excel', async (req, res) => {
         };
 
         const encabezados = [
+            'Codigo Referencia',
             'ID',
             'Nombre',
             'Especie / Raza',
@@ -188,18 +250,22 @@ app.get('/exportar-excel', async (req, res) => {
             'Barrio',
             'Ciudad',
             'Pais',
-            'Fecha Registro',
-            'Mes Registro'
+            'Fecha Ingreso',
+            'Mes Ingreso',
+            'Ano Ingreso'
         ];
 
         const filas = mascotas.map(m => {
-            const fechaObj = m.createdAt ? new Date(m.createdAt) : null;
+            const codigoMostrar = m.codigoRef || `TP-${String(m._id).slice(-6).toUpperCase()}`;
+            const fechaObj = obtenerFechaReferencia(m);
             const fechaFormateada = fechaObj ? fechaObj.toLocaleDateString('es-CO') : 'Sin fecha';
             const mesFormateado = fechaObj
-                ? fechaObj.toLocaleDateString('es-CO', { year: 'numeric', month: 'long' })
+                ? fechaObj.toLocaleDateString('es-CO', { month: 'long' })
                 : 'Sin fecha';
+            const anoFormateado = fechaObj ? String(fechaObj.getFullYear()) : 'Sin fecha';
 
             return [
+                escaparCSV(codigoMostrar),
                 escaparCSV(m._id),
                 escaparCSV(m.nombre),
                 escaparCSV(m.raza),
@@ -210,7 +276,8 @@ app.get('/exportar-excel', async (req, res) => {
                 escaparCSV(m.ciudad),
                 escaparCSV(m.pais),
                 escaparCSV(fechaFormateada),
-                escaparCSV(mesFormateado)
+                escaparCSV(mesFormateado),
+                escaparCSV(anoFormateado)
             ].join(',');
         });
 
@@ -229,8 +296,11 @@ app.get('/exportar-excel', async (req, res) => {
 app.get('/mascota/:id', async (req, res) => {
     try {
         const mascota = await Mascota.findById(req.params.id);
-        const srcFoto = mascota.foto && mascota.foto.startsWith('http') ? mascota.foto : `/uploads/${mascota.foto}`;
-        const mensajeWA = `Hola ${mascota.dueno}, estoy interesado en adoptar o conocer más sobre ${mascota.nombre} de Fundación Tío Perro. ¿Sigue disponible?`;
+        const srcFoto = resolverUrlFoto(mascota.foto);
+        const codigoMostrar = mascota.codigoRef || `TP-${String(mascota._id).slice(-6).toUpperCase()}`;
+        const fechaRef = obtenerFechaReferencia(mascota);
+        const fechaTexto = fechaRef ? fechaRef.toLocaleDateString('es-CO') : 'Sin fecha';
+        const mensajeWA = `Hola ${mascota.dueno}, estoy interesado en adoptar o conocer más sobre ${mascota.nombre} (${codigoMostrar}) de Fundación Tío Perro. ¿Sigue disponible?`;
         const linkWA = `https://wa.me/${mascota.contacto}?text=${encodeURIComponent(mensajeWA)}`;
 
         res.send(`
@@ -238,11 +308,13 @@ app.get('/mascota/:id', async (req, res) => {
             <div style="max-width: 500px; margin: auto; background: white; border-radius: 20px; overflow: hidden; box-shadow: 0 10px 20px rgba(0,0,0,0.1);">
                 <img src="${srcFoto}" style="width: 100%; height: 350px; object-fit: cover;">
                 <div style="padding: 25px;">
+                    <span style="display: inline-block; background: #eef4fc; color: #1a73e8; font-weight: bold; font-size: 0.85em; padding: 4px 10px; border-radius: 6px; margin-bottom: 8px;">🏷️ Código: ${codigoMostrar}</span>
                     <h1 style="color: #1a73e8; margin-bottom:5px;">${mascota.nombre}</h1>
                     <p style="margin:0; color:#666;">🤝 Responsable: <b>${mascota.dueno}</b></p>
                     <hr style="border:0; border-top:1px solid #eee; margin: 15px 0;">
                     <p><b>Especie / Raza:</b> ${mascota.raza} • <b>Edad:</b> ${mascota.edad} años</p>
                     <p>📍 ${mascota.barrio}, ${mascota.ciudad}</p>
+                    <p>📅 Fecha de ingreso: <b>${fechaTexto}</b></p>
                     <a href="${linkWA}" target="_blank" style="display: block; text-align: center; background: #25D366; color: white; padding: 15px; border-radius: 10px; text-decoration: none; font-weight: bold; margin-top:20px;">💬 Chatear por adopción con ${mascota.dueno}</a>
                     <a href="/" style="display: block; text-align: center; margin-top: 15px; color: #666; text-decoration: none;">⬅️ Volver al listado de la fundación</a>
                 </div>
@@ -253,23 +325,51 @@ app.get('/mascota/:id', async (req, res) => {
 
 // --- RUTAS DE ACCIÓN ---
 app.post('/agregar', upload.single('foto'), async (req, res) => {
-    const datos = { ...req.body };
-    if (req.file) datos.foto = req.file.filename;
-    await new Mascota(datos).save();
-    res.redirect('/');
+    try {
+        const datos = { ...req.body };
+        if (req.file) {
+            datos.foto = await subirACloudinary(req.file);
+        }
+        if (!datos.fechaIngreso) {
+            datos.fechaIngreso = new Date();
+        } else {
+            datos.fechaIngreso = new Date(`${datos.fechaIngreso}T12:00:00`);
+        }
+        datos.codigoRef = generarCodigoReferencia(datos.fechaIngreso);
+        await new Mascota(datos).save();
+        res.redirect('/');
+    } catch (err) {
+        console.error('❌ Error al agregar mascota:', err);
+        res.status(500).send('Error al registrar la mascota.');
+    }
 });
 
 app.post('/actualizar', upload.single('foto'), async (req, res) => {
-    const { id, nombre, raza, edad, pais, ciudad, barrio, contacto, dueno } = req.body;
-    const actualizacion = { nombre, raza, edad, pais, ciudad, barrio, contacto, dueno };
-    if (req.file) actualizacion.foto = req.file.filename;
-    await Mascota.findByIdAndUpdate(id, actualizacion);
-    res.redirect('/');
+    try {
+        const { id, nombre, raza, edad, pais, ciudad, barrio, contacto, dueno, fechaIngreso } = req.body;
+        const actualizacion = { nombre, raza, edad, pais, ciudad, barrio, contacto, dueno };
+        if (fechaIngreso) {
+            actualizacion.fechaIngreso = new Date(`${fechaIngreso}T12:00:00`);
+        }
+        if (req.file) {
+            actualizacion.foto = await subirACloudinary(req.file);
+        }
+        await Mascota.findByIdAndUpdate(id, actualizacion);
+        res.redirect('/');
+    } catch (err) {
+        console.error('❌ Error al actualizar mascota:', err);
+        res.status(500).send('Error al actualizar el registro.');
+    }
 });
 
 app.post('/eliminar', async (req, res) => {
-    await Mascota.findByIdAndDelete(req.body.id);
-    res.redirect('/');
+    try {
+        await Mascota.findByIdAndDelete(req.body.id);
+        res.redirect('/');
+    } catch (err) {
+        console.error('❌ Error al eliminar mascota:', err);
+        res.redirect('/');
+    }
 });
 
 app.listen(process.env.PORT || 3000, () => console.log('🚀 Fundación Tío Perro en línea'));
