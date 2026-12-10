@@ -141,6 +141,12 @@ app.get('/', async (req, res) => {
                     <p style="font-size: 0.9em; margin: 0;">Empatía, Transparencia, Compromiso, Respeto Animal y Comunidad.</p>
                 </div>
             </div>
+            <div style="margin-top: 20px; padding-top: 15px; border-top: 1px solid #e0e6ed; display: flex; justify-content: center; align-items: center; flex-wrap: wrap; gap: 12px; font-size: 0.92em; color: #2c3e50;">
+                <span>📞 <b>Soporte y Administración:</b></span>
+                <a href="https://wa.me/573017969347?text=Hola%20Fundaci%C3%B3n%20T%C3%ADo%20Perro,%20necesito%20ayuda%20con%20un%20registro%20(C%C3%B3digo%20TP-...)" target="_blank" style="background: #25D366; color: white; padding: 6px 12px; border-radius: 6px; text-decoration: none; font-weight: bold;">💬 +57 301 796 9347</a>
+                <a href="mailto:leonardobq0174@gmail.com?subject=Soporte%20Fundaci%C3%B3n%20T%C3%ADo%20Perro" style="background: #1a73e8; color: white; padding: 6px 12px; border-radius: 6px; text-decoration: none; font-weight: bold;">✉️ leonardobq0174@gmail.com</a>
+                <span style="color: #666; font-size: 0.88em; width: 100%; margin-top: 4px;">Si cometiste un error en un registro o necesitas darlo de baja, escríbenos indicando el código <b>TP-...</b> de la publicación.</span>
+            </div>
         </section>
 
         <h1 style="text-align: center; color: #1a73e8;">🐶🐱 Fundación Tío Perro — Adopción Canina y Felina</h1>
