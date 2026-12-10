@@ -65,6 +65,13 @@ function esEntornoLocal(req) {
     return host === 'localhost' || host === '127.0.0.1';
 }
 
+function autorizarAdminLocal(req) {
+    const claveConfigurada = process.env.ADMIN_KEY;
+    if (!esEntornoLocal(req) || !claveConfigurada) return false;
+    const claveRecibida = req.body?.adminKey || req.headers['x-admin-key'];
+    return claveRecibida === claveConfigurada;
+}
+
 function obtenerFechaReferencia(mascota) {
     if (mascota.fechaIngreso) return new Date(mascota.fechaIngreso);
     if (mascota.createdAt) return new Date(mascota.createdAt);
@@ -97,13 +104,18 @@ function optimizarUrlCloudinary(url, width = 600, height = 400) {
 // --- VISTA PRINCIPAL ---
 app.get('/', async (req, res) => {
     const mascotas = await Mascota.find();
-    const idEditar = req.query.edit;
+    const esAdmin = esEntornoLocal(req);
+    const idEditar = esAdmin ? req.query.edit : null;
     let m = idEditar ? await Mascota.findById(idEditar) : null;
-    const mostrarExportar = esEntornoLocal(req);
     const fechaFormDefault = formatoInputFecha(m ? obtenerFechaReferencia(m) : new Date());
+    const adminKeyActual = esAdmin ? (process.env.ADMIN_KEY || '') : '';
 
-    const botonExportarHtml = mostrarExportar
+    const botonExportarHtml = esAdmin
         ? `<a href="/exportar-excel" style="background: #1e8449; color: white; padding: 12px 16px; border-radius: 8px; text-decoration: none; font-weight: bold; white-space: nowrap;">📥 Descargar Excel (CSV)</a>`
+        : '';
+
+    const campoAdminFormulario = (m && esAdmin)
+        ? `<input type="hidden" name="adminKey" value="${adminKeyActual}">`
         : '';
 
     let html = `
@@ -144,6 +156,7 @@ app.get('/', async (req, res) => {
         <form action="${m ? '/actualizar' : '/agregar'}" method="POST" enctype="multipart/form-data" style="background: white; padding: 25px; border-radius: 10px; box-shadow: 0 4px 15px rgba(0,0,0,0.1); margin-bottom: 30px;">
           <h3 style="margin-top:0;">${m ? '📝 Editar Registro de Adopción' : '➕ Registrar Perro o Gato en Adopción'}</h3>
           <input type="hidden" name="id" value="${m ? m._id : ''}">
+          ${campoAdminFormulario}
           
           <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
             <input type="text" name="nombre" placeholder="Nombre del perro o gato" value="${m ? m.nombre : ''}" required style="padding: 10px;">
@@ -183,6 +196,17 @@ app.get('/', async (req, res) => {
         const codigoMostrar = p.codigoRef || `TP-${String(p._id).slice(-6).toUpperCase()}`;
         const datosBusqueda = `${codigoMostrar} ${p.nombre || ''} ${p.raza || ''} ${p.ciudad || ''} ${fechaTexto} ${mesTexto}`.toLowerCase();
 
+        const controlesAdminHtml = esAdmin
+            ? `<div style="display: flex; gap: 10px; margin-top: 10px;">
+                <a href="/?edit=${p._id}" style="background: #f1c40f; color: white; text-decoration: none; padding: 6px 12px; border-radius: 4px; font-size: 0.8em;">Editar</a>
+                <form action="/eliminar" method="POST" onsubmit="return confirm('¿Seguro que deseas eliminar este registro?');" style="margin:0;">
+                  <input type="hidden" name="id" value="${p._id}">
+                  <input type="hidden" name="adminKey" value="${adminKeyActual}">
+                  <button style="background: #e74c3c; color: white; border: none; padding: 6px 12px; border-radius: 4px; cursor: pointer; font-size: 0.8em;">Eliminar</button>
+                </form>
+              </div>`
+            : '';
+
         html += `
           <div class="tarjeta-mascota" data-info="${datosBusqueda}" style="background: white; border-radius: 15px; overflow: hidden; box-shadow: 0 4px 8px rgba(0,0,0,0.1);">
             <a href="/mascota/${p._id}"><img src="${srcTarjeta}" style="width: 100%; height: 180px; object-fit: cover; object-position: 50% 20%; cursor: pointer;"></a>
@@ -192,10 +216,7 @@ app.get('/', async (req, res) => {
               <p style="color: #7f8c8d; margin: 5px 0; font-size: 0.9em;"><b>Especie / Raza:</b> ${p.raza}</p>
               <p style="color: #555; margin: 5px 0; font-size: 0.85em;">🤝 Responsable: ${p.dueno || 'Fundación Tío Perro'}</p>
               <p style="color: #555; margin: 5px 0; font-size: 0.85em;">📅 Ingreso: ${fechaTexto}</p>
-              <div style="display: flex; gap: 10px; margin-top: 10px;">
-                <a href="/?edit=${p._id}" style="background: #f1c40f; color: white; text-decoration: none; padding: 6px 12px; border-radius: 4px; font-size: 0.8em;">Editar</a>
-                <form action="/eliminar" method="POST" style="margin:0;"><input type="hidden" name="id" value="${p._id}"><button style="background: #e74c3c; color: white; border: none; padding: 6px 12px; border-radius: 4px; cursor: pointer; font-size: 0.8em;">Eliminar</button></form>
-              </div>
+              ${controlesAdminHtml}
             </div>
           </div>`;
     });
@@ -355,6 +376,10 @@ app.post('/agregar', upload.single('foto'), async (req, res) => {
 });
 
 app.post('/actualizar', upload.single('foto'), async (req, res) => {
+    if (!autorizarAdminLocal(req)) {
+        return res.status(403).send('Acción restringida al administrador local.');
+    }
+
     try {
         const { id, nombre, raza, edad, pais, ciudad, barrio, contacto, dueno, fechaIngreso } = req.body;
         const actualizacion = { nombre, raza, edad, pais, ciudad, barrio, contacto, dueno };
@@ -373,6 +398,10 @@ app.post('/actualizar', upload.single('foto'), async (req, res) => {
 });
 
 app.post('/eliminar', async (req, res) => {
+    if (!autorizarAdminLocal(req)) {
+        return res.status(403).send('Acción restringida al administrador local.');
+    }
+
     try {
         await Mascota.findByIdAndDelete(req.body.id);
         res.redirect('/');
