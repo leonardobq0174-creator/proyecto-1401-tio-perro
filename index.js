@@ -87,6 +87,13 @@ function resolverUrlFoto(foto) {
     return `/uploads/${foto}`;
 }
 
+function optimizarUrlCloudinary(url, width = 600, height = 400) {
+    if (!url || !url.includes('res.cloudinary.com') || !url.includes('/upload/')) {
+        return url;
+    }
+    return url.replace('/upload/', `/upload/c_fill,g_auto,w_${width},h_${height}/`);
+}
+
 // --- VISTA PRINCIPAL ---
 app.get('/', async (req, res) => {
     const mascotas = await Mascota.find();
@@ -169,6 +176,7 @@ app.get('/', async (req, res) => {
 
     mascotas.forEach(p => {
         const srcFoto = resolverUrlFoto(p.foto);
+        const srcTarjeta = optimizarUrlCloudinary(srcFoto, 600, 400);
         const fechaRef = obtenerFechaReferencia(p);
         const fechaTexto = fechaRef ? fechaRef.toLocaleDateString('es-CO') : 'Sin fecha';
         const mesTexto = fechaRef ? fechaRef.toLocaleDateString('es-CO', { year: 'numeric', month: 'long' }) : '';
@@ -177,7 +185,7 @@ app.get('/', async (req, res) => {
 
         html += `
           <div class="tarjeta-mascota" data-info="${datosBusqueda}" style="background: white; border-radius: 15px; overflow: hidden; box-shadow: 0 4px 8px rgba(0,0,0,0.1);">
-            <a href="/mascota/${p._id}"><img src="${srcFoto}" style="width: 100%; height: 180px; object-fit: cover; cursor: pointer;"></a>
+            <a href="/mascota/${p._id}"><img src="${srcTarjeta}" style="width: 100%; height: 180px; object-fit: cover; object-position: 50% 20%; cursor: pointer;"></a>
             <div style="padding: 15px;">
               <span style="display: inline-block; background: #eef4fc; color: #1a73e8; font-weight: bold; font-size: 0.78em; padding: 3px 8px; border-radius: 6px; margin-bottom: 6px;">🏷️ ${codigoMostrar}</span>
               <a href="/mascota/${p._id}" style="text-decoration: none;"><h3 style="margin: 0; color: #1a73e8;">${p.nombre}</h3></a>
@@ -297,6 +305,7 @@ app.get('/mascota/:id', async (req, res) => {
     try {
         const mascota = await Mascota.findById(req.params.id);
         const srcFoto = resolverUrlFoto(mascota.foto);
+        const srcDetalle = optimizarUrlCloudinary(srcFoto, 900, 650);
         const codigoMostrar = mascota.codigoRef || `TP-${String(mascota._id).slice(-6).toUpperCase()}`;
         const fechaRef = obtenerFechaReferencia(mascota);
         const fechaTexto = fechaRef ? fechaRef.toLocaleDateString('es-CO') : 'Sin fecha';
@@ -306,8 +315,9 @@ app.get('/mascota/:id', async (req, res) => {
         res.send(`
         <body style="font-family: sans-serif; background: #f0f2f5; padding: 20px;">
             <div style="max-width: 500px; margin: auto; background: white; border-radius: 20px; overflow: hidden; box-shadow: 0 10px 20px rgba(0,0,0,0.1);">
-                <img src="${srcFoto}" style="width: 100%; height: 350px; object-fit: cover;">
+                <img src="${srcDetalle}" style="width: 100%; height: 350px; object-fit: cover; object-position: 50% 20%;">
                 <div style="padding: 25px;">
+                    <a href="${srcFoto}" target="_blank" style="display: inline-block; margin-bottom: 10px; color: #1a73e8; font-size: 0.88em; text-decoration: none; font-weight: bold;">🔍 Ver foto original sin recortar</a><br>
                     <span style="display: inline-block; background: #eef4fc; color: #1a73e8; font-weight: bold; font-size: 0.85em; padding: 4px 10px; border-radius: 6px; margin-bottom: 8px;">🏷️ Código: ${codigoMostrar}</span>
                     <h1 style="color: #1a73e8; margin-bottom:5px;">${mascota.nombre}</h1>
                     <p style="margin:0; color:#666;">🤝 Responsable: <b>${mascota.dueno}</b></p>
